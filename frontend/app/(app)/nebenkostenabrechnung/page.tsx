@@ -705,7 +705,13 @@ export default function NebenkostenabrechnungPage() {
   const [heizB, setHeizB] = useState<any[]>([defHeiz()]);
 
   const [bkB, setBkB] = useState<any[]>([defBk()]);
-  const [extras, setExtras] = useState<{ description: string; amount: number }[]>([]);
+  // The amount is held exactly as typed, not as a number. An extra position may
+  // be a credit (furniture the tenant left behind, an agreed reduction), and a
+  // controlled number input backed by a number cannot hold the lone "-" that
+  // starts one: the browser reports the half-typed "-" as "", state becomes 0,
+  // and React writes that 0 back over the minus sign as it is typed.
+  const [extras, setExtras] = useState<{ description: string; amount: string }[]>([]);
+  const extraAmount = (v: string) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 
   const justLoadedProfile = useRef(false);
   const qc = useQueryClient();
@@ -1134,7 +1140,15 @@ export default function NebenkostenabrechnungPage() {
         };
       });
     }
-    if (useExtra && extras.length > 0) payload.extra = extras.filter((e) => e.description && e.amount > 0);
+    if (useExtra && extras.length > 0) {
+      // A credit counts as much as a charge, so only the rows that say nothing
+      // are dropped: no description, or an amount of zero. Filtering on
+      // `amount > 0` silently threw away every credit the form accepted.
+      const items = extras
+        .map((e) => ({ description: e.description.trim(), amount: extraAmount(e.amount) }))
+        .filter((e) => e.description && e.amount !== 0);
+      if (items.length) payload.extra = items;
+    }
     return payload;
   }
 
@@ -1222,8 +1236,18 @@ export default function NebenkostenabrechnungPage() {
       if (!blob.size) { toast.error("API returned an empty PDF."); return; }
       const total = Number(res.headers.get("X-NK-Total"));
       const period = billingSpan();
-      if (Number.isFinite(total) && period) {
-        setGenerated({ contract_id: selected.id, period_start: period[0], period_end: period[1],
+      // The result the letter states — credits in „Zusätzliche Positionen“
+      // already netted off — is what gets offered as a settlement.
+      //
+      // The span is only read from the billing sections, so an Abrechnung made
+      // of agreed positions alone has none. That used to withhold the offer
+      // entirely: the one kind of Abrechnung a credit can stand on its own in
+      // was also the one that could not be booked. The dialog falls back to
+      // last year and shows the period as two editable fields, so hand it what
+      // is known and let it ask for the rest.
+      if (Number.isFinite(total)) {
+        setGenerated({ contract_id: selected.id,
+                       period_start: period?.[0], period_end: period?.[1],
                        amount: total, pdf: blob, offsetKaution: deductKaution && total > 0 });
       }
       const url = URL.createObjectURL(blob);
@@ -1242,7 +1266,10 @@ export default function NebenkostenabrechnungPage() {
     return {
       numTenants,
       strom: stromB, gas: gasB, water: waterB, warmwater: warmB, heizung: heizB,
-      bk: bkB, extras,
+      // Stored as numbers, so a saved profile holds figures rather than the
+      // half-finished text a form field can be in while it is being edited.
+      bk: bkB,
+      extras: extras.map((e) => ({ description: e.description, amount: extraAmount(e.amount) })),
       useStrom, useGas, useWater, useWarmwater, useHeizung, useBK, useExtra,
     };
   }
@@ -1338,7 +1365,10 @@ export default function NebenkostenabrechnungPage() {
 
     const extraItems = d.extras ?? d.extra_items;
     if (Array.isArray(extraItems) && extraItems.length) {
-      setExtras(extraItems.map((e: any) => ({ description: e.description || "", amount: num(e.amount) })));
+      setExtras(extraItems.map((e: any) => ({
+        description: e.description || "",
+        amount: e.amount == null ? "" : String(num(e.amount)),
+      })));
       setUseExtra(d.useExtra !== undefined ? !!d.useExtra : true);
     } else setUseExtra(false);
 
@@ -1704,6 +1734,12 @@ export default function NebenkostenabrechnungPage() {
 
       {/* ── Extra items ── */}
       <SectionCard id="extra" title="➕ Zusätzliche Positionen (Extra Items)" enabled={useExtra} onToggle={setUseExtra}>
+        <p className="text-xs text-muted-foreground">
+          A charge is positive; a credit to the tenant is negative — furniture
+          they left behind and you took over, or an agreed reduction. Credits
+          come off the result, and one large enough turns the Nachzahlung into a
+          Guthaben.
+        </p>
         {extras.map((ex, i) => (
           <div key={i} className="flex gap-3 items-end">
             <div className="flex-1 space-y-1">
@@ -1713,8 +1749,9 @@ export default function NebenkostenabrechnungPage() {
             </div>
             <div className="w-32 space-y-1">
               <Label className="text-xs">Amount (€)</Label>
-              <Input type="number" step="0.01" className="h-8 text-sm" value={ex.amount}
-                onChange={(e) => setExtras((es) => es.map((ee, ii) => ii === i ? { ...ee, amount: Number(e.target.value) } : ee))} />
+              <Input type="number" step="0.01" placeholder="-50.00" className="h-8 text-sm"
+                value={ex.amount}
+                onChange={(e) => setExtras((es) => es.map((ee, ii) => ii === i ? { ...ee, amount: e.target.value } : ee))} />
             </div>
             <Button variant="ghost" size="icon" title="Remove this item"
               aria-label="Remove this extra item"
@@ -1723,7 +1760,7 @@ export default function NebenkostenabrechnungPage() {
             </Button>
           </div>
         ))}
-        <Button variant="outline" size="sm" onClick={() => setExtras((es) => [...es, { description: "", amount: 0 }])}>
+        <Button variant="outline" size="sm" onClick={() => setExtras((es) => [...es, { description: "", amount: "" }])}>
           <Plus className="size-4 mr-1" /> Add item
         </Button>
       </SectionCard>

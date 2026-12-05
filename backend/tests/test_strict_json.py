@@ -353,6 +353,10 @@ def test_the_extra_positions_section_is_checked_too():
     _check_extra({"items": [{"description": "Schlüsselverlust", "amount": 50}]})
     # An item with no description is ignored by the PDF, so it needs no amount.
     _check_extra([{"amount": None}])
+    # A credit to the tenant is a negative item — furniture taken over, an
+    # agreed reduction — and the section header („Vereinbarte Abzüge“) says so.
+    _check_extra([{"description": "Übernahme Mobiliar", "amount": -49.53}])
+    _check_extra({"items": [{"description": "Gutschrift", "amount": -50}]})
 
     for bad in (-1, "text", True, [1], [{"ok": 1}, "text"], {"items": 7}):
         with pytest.raises(HTTPException) as e:

@@ -214,6 +214,43 @@ def _calc_table(data, col_widths=None):
     return t
 
 
+def _signed_eur(v: float) -> str:
+    """An amount with its direction shown, for the lines that can go either way.
+
+    A credit is written with a true minus (U+2212) and a space, as the
+    Kautionsverrechnung rows already do, rather than the hyphen `:.2f` emits:
+    at 9 pt a hyphen in front of a figure is easy to miss, and missing it
+    inverts the line.
+    """
+    return f"− {abs(v):.2f} €" if v < 0 else f"{v:.2f} €"
+
+
+def _result_sentence(total: float, extra_subtotal: float = 0.0) -> str:
+    """The closing paragraph of an Abrechnung that is not offset against a deposit.
+
+    `extra_subtotal` is what „Zusätzliche Positionen“ came to. It only matters
+    when the result is a Guthaben: the standard sentence credits the
+    Vorauszahlungen for it, which is true when the metered sections produced
+    it and false when an agreed credit did — furniture taken over at the
+    handover, a reduction. Stating the wrong reason puts a claim in the
+    tenant's letter that the table above it contradicts.
+    """
+    if total > 0:
+        return (f"Wir bitten Sie, den Nachzahlungsbetrag von <b>{total:.2f} €</b> innerhalb von "
+                "<b>7 Tagen</b> nach Erhalt dieses Schreibens auf das Ihnen bekannte Konto zu "
+                "überweisen. Bei Fragen zur Abrechnung stehen wir Ihnen gerne zur Verfügung.")
+    if abs(total) < 0.005:
+        # Reachable as soon as a credit cancels a charge exactly. Promising to
+        # refund a Guthaben of 0,00 € would be nonsense.
+        return ("Diese Abrechnung schließt ausgeglichen ab: es ergibt sich weder eine "
+                "Nachzahlung noch ein Guthaben. Bei Fragen zur Abrechnung stehen wir Ihnen "
+                "gerne zur Verfügung.")
+    lead = ("Ihre Vorauszahlungen haben die tatsächlichen Kosten vollständig gedeckt. "
+            "Es ergibt sich ein Guthaben von" if extra_subtotal >= 0
+            else "Aus dieser Abrechnung ergibt sich ein Guthaben von")
+    return f"{lead} <b>{abs(total):.2f} €</b>, das wir Ihnen in Kürze erstatten werden."
+
+
 def _total_box(items):
     """
     Summary box: item rows on light gray, total row on dark navy
@@ -231,10 +268,17 @@ def _total_box(items):
 
     rows = []
     for label, val in items:
-        rows.append([Paragraph(label, body_lbl), Paragraph(f"{val:.2f} €", body_amt)])
+        # A section can subtract from the result (an agreed credit under
+        # „Zusätzliche Positionen“), so an item row carries its own sign.
+        rows.append([Paragraph(label, body_lbl), Paragraph(_signed_eur(val), body_amt)])
     rows.append([Paragraph(t_label, tot_lbl), Paragraph(f"{abs(total):.2f} €", tot_amt)])
 
-    t = Table(rows, colWidths=[390, 78])
+    # Wider than the 78 pt the other tables use. This is the one column that
+    # carries the result at 15 pt bold, and 78 pt less its padding left room
+    # for five characters: every amount from 100 € up wrapped, putting the
+    # figure on one line and its „€“ alone on the next. The row still spans
+    # the same 468 pt, so it stays flush with the tables above it.
+    t = Table(rows, colWidths=[358, 110])
     t.setStyle(TableStyle([
         # Item rows
         ("BACKGROUND",    (0, 0), (-1, -2), C_LGRAY),
@@ -899,6 +943,9 @@ def invoice_pdf(
         section_num += 1
 
     # ── Zusätzliche Positionen ─────────────────────────────────────
+    # Kept for the closing paragraph: a Guthaben that an agreed credit produced
+    # has a different explanation from one the Vorauszahlungen produced.
+    extra_subtotal = 0.0
     if extra:
         # `extra` may arrive as a bare list of items or as a dict
         # {"items": [...]} (legacy). Normalise to a list either way.
@@ -907,10 +954,15 @@ def invoice_pdf(
         if items:
             subtotal = sum(i["amount"] for i in items)
             story.append(_section_header(section_num, "Zusätzliche Positionen / Vereinbarte Abzüge", s))
-            story.append(_info_box(
-                "Die folgenden Positionen wurden zwischen Mieter und Vermieter vereinbart "
-                "und sind Teil dieser Abrechnung.", s
-            ))
+            _note = ("Die folgenden Positionen wurden zwischen Mieter und Vermieter vereinbart "
+                     "und sind Teil dieser Abrechnung.")
+            # An item can be a credit to the tenant — furniture left behind and
+            # taken over, an agreed reduction. The tenant is told what the minus
+            # in front of it means rather than left to work it out.
+            if any(i["amount"] < 0 for i in items):
+                _note += (" Positionen mit Minuszeichen werden Ihnen gutgeschrieben und "
+                          "vom Abrechnungsergebnis abgezogen.")
+            story.append(_info_box(_note, s))
             story.append(Spacer(1, 8))
 
             cell_style = ParagraphStyle("_ec", fontName="Helvetica", fontSize=9,
@@ -928,9 +980,10 @@ def invoice_pdf(
             for item in items:
                 rows.append([
                     Paragraph(item["description"], cell_style),
-                    Paragraph(f"{item['amount']:.2f} €", amt_style),
+                    Paragraph(_signed_eur(item["amount"]), amt_style),
                 ])
-            rows.append([Paragraph("Gesamt", tot_style), Paragraph(f"{subtotal:.2f} €", tot_amt_style)])
+            rows.append([Paragraph("Gesamt", tot_style),
+                         Paragraph(_signed_eur(subtotal), tot_amt_style)])
 
             col_w = [390, 78]
             t = Table(rows, colWidths=col_w)
@@ -948,6 +1001,7 @@ def invoice_pdf(
             story.append(t)
             story.append(Spacer(1, 18))
             total_items.append(("Zusätzliche Positionen", subtotal))
+            extra_subtotal = subtotal
             section_num += 1
 
     # ── Summary box ────────────────────────────────────────────────
@@ -1026,18 +1080,8 @@ def invoice_pdf(
                 "wird Ihnen in Kürze zurückerstattet. "
                 "Bei Fragen zur Abrechnung stehen wir Ihnen gerne zur Verfügung."
             )
-    elif total > 0:
-        closing = (
-            f"Wir bitten Sie, den Nachzahlungsbetrag von <b>{total:.2f} €</b> innerhalb von <b>7 Tagen</b> "
-            "nach Erhalt dieses Schreibens auf das Ihnen bekannte Konto zu überweisen. "
-            "Bei Fragen zur Abrechnung stehen wir Ihnen gerne zur Verfügung."
-        )
     else:
-        closing = (
-            "Ihre Vorauszahlungen haben die tatsächlichen Kosten vollständig gedeckt. "
-            f"Es ergibt sich ein Guthaben von <b>{abs(total):.2f} €</b>, "
-            "das wir Ihnen in Kürze erstatten werden."
-        )
+        closing = _result_sentence(total, extra_subtotal)
     # An estimated stretch changes what the letter is: a Nachzahlung on
     # estimated costs is provisional, and the tenant has to be told.
     if any(b.get("is_estimate")

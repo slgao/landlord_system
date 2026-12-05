@@ -61,3 +61,42 @@ def test_surface_errors_reduces_an_unexpected_one():
     assert "db.internal" not in exc.value.detail
     assert "neondb_owner" not in exc.value.detail
     assert "error " in exc.value.detail
+
+
+# ── a database refusal has to be readable in a browser ────────────────────
+
+def test_a_unique_violation_is_a_409_the_caller_can_act_on():
+    # The database already says exactly what is wrong; the only job here is to
+    # pass that on as a status without the host and user that come with it.
+    from api.errors import db_error_response
+
+    class Refused(Exception):
+        pgcode = "23505"
+
+    status, detail = db_error_response(Refused("duplicate key ... db.internal"))
+    assert status == 409
+    assert "already exists" in detail
+    for secret in ("db.internal", "duplicate key", "Refused"):
+        assert secret not in detail
+
+
+def test_a_database_error_is_handled_below_the_cors_middleware():
+    """Registering only against bare `Exception` is not enough.
+
+    Starlette dispatches the catch-all through ServerErrorMiddleware, which
+    sits *above* CORSMiddleware, so its response reaches the browser with no
+    Access-Control-Allow-Origin and is reported as "blocked by CORS policy" —
+    the status and detail invisible. A handler registered against a concrete
+    class goes through ExceptionMiddleware instead, which is below CORS.
+
+    This is how a 409 saying "That record already exists" came out as a CORS
+    error, sending the reader to the container log for a cause the API had
+    been willing to state all along.
+    """
+    import psycopg2
+    from api.main import app
+
+    assert psycopg2.Error in app.exception_handlers, (
+        "psycopg2.Error must have its own handler, or database failures "
+        "reach browsers stripped of their CORS headers")
+    assert Exception in app.exception_handlers

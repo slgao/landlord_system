@@ -238,18 +238,33 @@ def _check_bills(contract_id: int, bill_ids: list[int], owner: int) -> list[int]
 def _set_bills(settlement_id: int, bill_ids: list[int], owner: int) -> None:
     """Replace the bills an Abrechnung covers (already checked). One statement:
     the old links never disappear without the new ones arriving, and a
-    settlement covering six bills costs one round trip, not seven."""
+    settlement covering six bills costs one round trip, not seven.
+
+    The delete drops only the links that are going away and the insert skips
+    the ones already there, because clearing the lot and re-inserting it
+    cannot work in a single statement. A data-modifying CTE and the query
+    around it read the *same snapshot*, so the INSERT does not see the
+    DELETE: every bill being kept collided with its own still-visible row
+    (`duplicate key ... nk_settlement_bills_pkey`). Adding a second bill to a
+    settlement that already had one — the ordinary way a WG flat's Abrechnung
+    grows — failed every time, while a first save and a wholesale swap both
+    worked, which is why it sat here unnoticed.
+    """
     if not bill_ids:
         execute("DELETE FROM nk_settlement_bills WHERE settlement_id=? AND owner_id=?",
                 (settlement_id, owner))
         return
     execute("""
-        WITH cleared AS (
-            DELETE FROM nk_settlement_bills WHERE settlement_id=? AND owner_id=?
-        )
+        WITH wanted AS (SELECT unnest(?::int[]) AS expense_id),
+             cleared AS (
+                 DELETE FROM nk_settlement_bills
+                 WHERE settlement_id=? AND owner_id=?
+                   AND expense_id NOT IN (SELECT expense_id FROM wanted)
+             )
         INSERT INTO nk_settlement_bills (settlement_id, expense_id, owner_id)
-        SELECT ?, e, ? FROM unnest(?::int[]) AS e
-    """, (settlement_id, owner, settlement_id, owner, bill_ids))
+        SELECT ?, expense_id, ? FROM wanted
+        ON CONFLICT (settlement_id, expense_id) DO NOTHING
+    """, (bill_ids, settlement_id, owner, settlement_id, owner))
 
 
 def _one(settlement_id: int, owner: int) -> NKSettlementOut:

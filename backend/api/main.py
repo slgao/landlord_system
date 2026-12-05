@@ -2,6 +2,7 @@ import base64
 import binascii
 import logging
 import os
+import psycopg2
 from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -113,15 +114,8 @@ app.add_middleware(
 _log = logging.getLogger("uvicorn.error")
 
 
-@app.exception_handler(Exception)
-async def _unhandled(request: Request, exc: Exception):
-    """Turn a crash into a JSON 500 that still carries the CORS headers.
-
-    An exception that escapes a route is rendered by Starlette's outermost
-    error middleware — outside CORSMiddleware — so the browser saw a response
-    without Access-Control-Allow-Origin and reported an opaque "NetworkError"
-    with the real cause invisible. Handling it here keeps the response inside
-    the middleware stack.
+def _error_json(request: Request, exc: Exception) -> JSONResponse:
+    """A crash as JSON, saying what the caller can act on and nothing more.
 
     What it must NOT do is repeat the exception text: these routes include
     unauthenticated ones, and a psycopg2 error carries the database host and
@@ -135,6 +129,36 @@ async def _unhandled(request: Request, exc: Exception):
         return JSONResponse(status_code=status, content={"detail": detail})
     ref = log_and_reference(exc, f"{request.method} {request.url.path}")
     return JSONResponse(status_code=500, content={"detail": client_detail(ref)})
+
+
+@app.exception_handler(Exception)
+async def _unhandled(request: Request, exc: Exception):
+    """Last resort for a crash, for callers that are not a browser.
+
+    Registering a handler against bare `Exception` does NOT put it inside the
+    middleware stack: Starlette routes that one through ServerErrorMiddleware,
+    which is the outermost layer of all — above CORSMiddleware. So the
+    response it writes still carries no Access-Control-Allow-Origin, and a
+    browser reports "blocked by CORS policy" with the real status invisible.
+    `_db_error` below is what browsers actually get; this stays for everything
+    else, and for the handful of exceptions that are not database errors.
+    """
+    return _error_json(request, exc)
+
+
+@app.exception_handler(psycopg2.Error)
+async def _db_error(request: Request, exc: psycopg2.Error):
+    """The same answer, but reachable from a browser.
+
+    A handler registered against a specific class is dispatched by
+    ExceptionMiddleware, which sits *below* CORSMiddleware — so this response
+    passes back out through it and arrives with the CORS headers on it. That
+    is the whole point: a unique-violation 409 that says "That record already
+    exists" is worth nothing if the browser can only see a CORS error, which
+    sends the reader hunting through the API log for a cause the API was
+    willing to state all along.
+    """
+    return _error_json(request, exc)
 
 
 _auth = [Depends(require_auth)]

@@ -36,9 +36,10 @@ const FOREIGN_CURRENCIES = ["CNY", "USD", "GBP"];
  *  month filter can land on any month — but the table itself stops here. */
 const PAYMENT_ROWS = 200;
 
-function foreignNote(p: { orig_amount?: number | null; orig_currency?: string | null }) {
+function foreignNote(p: { amount: number; orig_amount?: number | null; orig_currency?: string | null }) {
   if (!p.orig_currency || p.orig_amount == null) return "";
-  return `paid ${amount(p.orig_amount, p.orig_currency)}`;
+  // A negative amount is a Guthaben paid back to the tenant.
+  return `${p.amount < 0 ? "refunded" : "paid"} ${amount(Math.abs(p.orig_amount), p.orig_currency)}`;
 }
 
 // Marks money that moved because of a Nebenkostenabrechnung, so it is not
@@ -403,10 +404,10 @@ export default function RentTrackingPage() {
                   : "Enter it as a positive figure — the direction above decides the sign."}
               </p>
             </div>
-            {form.kind === "rent" && <div className="space-y-1.5">
+            <div className="space-y-1.5">
               <label className="flex items-center gap-2 text-sm cursor-pointer">
                 <input type="checkbox" checked={form.paidForeign} onChange={(e) => setForm((f) => ({ ...f, paidForeign: e.target.checked }))} className="accent-primary" />
-                Tenant paid in another currency
+                {form.kind === "nk_settlement" && form.refund ? "Refunded in another currency" : "Tenant paid in another currency"}
               </label>
               {form.paidForeign && (
                 <div className="grid grid-cols-2 gap-4 pt-1">
@@ -424,7 +425,7 @@ export default function RentTrackingPage() {
                   <p className="col-span-2 text-xs text-muted-foreground -mt-1">Recorded as a note only — the {form.orig_currency} amount is never added into EUR totals.</p>
                 </div>
               )}
-            </div>}
+            </div>
             <div className="space-y-1.5">
               <Label>Payment Date</Label>
               <Input type="date" value={form.payment_date} onChange={(e) => setForm((f) => ({ ...f, payment_date: e.target.value }))} />

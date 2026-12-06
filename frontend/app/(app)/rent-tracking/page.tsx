@@ -26,8 +26,18 @@ import { Trash2, Calendar } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { eur, fmtDate, invalidateSettlementViews, resultLabel } from "@/components/nk-settlements";
 import { FOREIGN_CURRENCIES, amount, money, date as fmtD } from "@/lib/fmt";
-import { RentYearChart } from "@/components/rent-year-chart";
-import { CashflowYearChart } from "@/components/cashflow-year-chart";
+import dynamic from "next/dynamic";
+
+// The charts bring Recharts (~110 kB) with them. Loaded after the page, so the
+// payments table does not wait for a chart library; the placeholder keeps the
+// space a chart card takes, so nothing jumps when it arrives.
+const ChartSlot = () => <div className="mb-4 h-[300px] rounded-xl border border-border bg-card animate-pulse" />;
+const RentYearChart = dynamic(
+  () => import("@/components/rent-year-chart").then((m) => m.RentYearChart),
+  { ssr: false, loading: ChartSlot });
+const CashflowYearChart = dynamic(
+  () => import("@/components/cashflow-year-chart").then((m) => m.CashflowYearChart),
+  { ssr: false, loading: ChartSlot });
 
 // The tender note shown next to a EUR amount when the tenant paid in another
 // currency, e.g. "(paid ¥5655)". Empty when the payment was made in EUR.
@@ -375,6 +385,17 @@ export default function RentTrackingPage() {
                     ))}
                   </SelectContent>
                 </Select>
+                {(() => {
+                  // Picking an Abrechnung fills in what is still open; when that
+                  // is nothing, say so rather than leave Save greyed out.
+                  const s = contractSettlements.find((x) => String(x.id) === form.settlementId);
+                  return s && Math.abs(s.open) < 0.005 && (
+                    <p className="text-xs text-amber-700 dark:text-amber-400">
+                      Nothing is open on this Abrechnung — it is already settled. To change how it was
+                      paid, delete the earlier payment and record it again.
+                    </p>
+                  );
+                })()}
                 {contractSettlements.length === 0 && (
                   <p className="text-xs text-muted-foreground">
                     No settlement recorded for this contract. Record one under NK Settlements to track what is still open.
@@ -442,7 +463,8 @@ export default function RentTrackingPage() {
                 kind: form.kind,
                 settlement_id: form.kind === "nk_settlement" && form.settlementId ? Number(form.settlementId) : null,
               })}
-              disabled={!selectedContract || !form.amount || !form.payment_date || add.isPending}
+              disabled={!selectedContract || !form.amount || !form.payment_date
+                || (form.paidForeign && !form.orig_amount) || add.isPending}
             >
               {add.isPending ? "Saving…" : "Record Payment"}
             </Button>

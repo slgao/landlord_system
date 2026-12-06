@@ -9,6 +9,10 @@ from api.schemas.common import IsoDate
 # arrears, the Anlage V split and the balance sheet each treat them differently.
 PaymentKind = Literal["rent", "nk_settlement"]
 
+# What a tenant may tender instead of EUR (see currencies.py). Anything else
+# would only fail at the database, as a 500, on the 3-character column.
+TenderCurrency = Literal["EUR", "CNY", "USD", "GBP"]
+
 
 class PaymentIn(BaseModel):
     contract_id: int
@@ -17,7 +21,7 @@ class PaymentIn(BaseModel):
     currency: str = "EUR"
     # Foreign tender note: what the tenant actually paid, if not in EUR.
     orig_amount: Optional[float] = None
-    orig_currency: Optional[str] = None
+    orig_currency: Optional[TenderCurrency] = None
     kind: PaymentKind = "rent"
     settlement_id: Optional[int] = None
 
@@ -32,6 +36,10 @@ class PaymentIn(BaseModel):
                              "tenant is an NK settlement payment")
         if self.kind == "rent" and self.settlement_id is not None:
             raise ValueError("only an NK settlement payment can be linked to a settlement")
+        # A foreign-currency note says what was tendered; without an amount
+        # it would read "paid ¥0.00".
+        if self.orig_currency and self.orig_currency != "EUR" and not self.orig_amount:
+            raise ValueError("enter the amount paid in the other currency")
         return self
 
 

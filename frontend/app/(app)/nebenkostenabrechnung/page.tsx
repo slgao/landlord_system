@@ -17,6 +17,7 @@ import { toast } from "sonner";
 import { Plus, Trash2, Calculator, FileDown, Save, Upload, ReceiptText } from "lucide-react";
 import { SettlementDialog, SettlementDraft, resultLabel } from "@/components/nk-settlements";
 import { money, num } from "@/lib/fmt";
+import { warnIfUnsigned } from "@/lib/pdf-signature";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
@@ -1234,6 +1235,7 @@ export default function NebenkostenabrechnungPage() {
       }
       const blob = await res.blob();
       if (!blob.size) { toast.error("API returned an empty PDF."); return; }
+      warnIfUnsigned(res);
       const total = Number(res.headers.get("X-NK-Total"));
       const period = billingSpan();
       // The result the letter states — credits in „Zusätzliche Positionen“

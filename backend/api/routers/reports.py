@@ -48,6 +48,13 @@ def _sig(owner: int) -> str | None:
     return p if Path(p).exists() else None
 
 
+def _signature_header(owner: int) -> dict:
+    """Tells the page a letter went out unsigned. Without a signature on file
+    the PDFs simply leave it off, which nobody notices until the letter has
+    been sent."""
+    return {} if _sig(owner) else {"X-Signature": "missing"}
+
+
 def _landlord_name() -> str:
     return get_config("landlord_name", "Hausverwaltung")
 
@@ -111,7 +118,8 @@ def balance_sheet_pdf(year: int = _Year, include_one_off: bool = False,
     pdf_bytes = gen_pdf(year, snapshot, props, landlord_name=_landlord_name(),
                         signature_path=_sig(owner), include_one_off=include_one_off)
     return Response(content=pdf_bytes, media_type="application/pdf",
-                    headers={"Content-Disposition": f'attachment; filename="Bilanz_{year}.pdf"'})
+                    headers={"Content-Disposition": f'attachment; filename="Bilanz_{year}.pdf"',
+                             **_signature_header(owner)})
 
 
 # ── Nebenkostenabrechnung calculation ─────────────────────────────────────────
@@ -365,7 +373,8 @@ def nebenkostenabrechnung_pdf(body: NKRequest, owner: int = Depends(require_auth
     return Response(content=pdf_bytes, media_type="application/pdf",
                     headers={"Content-Disposition": 'attachment; filename="Nebenkostenabrechnung.pdf"',
                              # + Nachzahlung / − Guthaben, before any Kaution offset
-                             "X-NK-Total": f"{total:.2f}"})
+                             "X-NK-Total": f"{total:.2f}",
+                             **_signature_header(owner)})
 
 
 # ── Mahnung ───────────────────────────────────────────────────────────────────
@@ -403,7 +412,8 @@ def mahnung_pdf(body: MahnungRequest, owner: int = Depends(require_auth)):
         gender=gender, signature_path=_sig(owner), co_tenants=co_tenants,
     )
     return Response(content=pdf_bytes, media_type="application/pdf",
-                    headers={"Content-Disposition": 'attachment; filename="Mahnung.pdf"'})
+                    headers={"Content-Disposition": 'attachment; filename="Mahnung.pdf"',
+                             **_signature_header(owner)})
 
 
 # ── Payment Reminders ─────────────────────────────────────────────────────────

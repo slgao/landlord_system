@@ -25,11 +25,10 @@ import { ConfirmButton } from "@/components/confirm-button";
 import { Trash2, Calendar } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { eur, fmtDate, invalidateSettlementViews, resultLabel } from "@/components/nk-settlements";
-import { amount, money, date as fmtD } from "@/lib/fmt";
+import { FOREIGN_CURRENCIES, amount, money, date as fmtD } from "@/lib/fmt";
 import { RentYearChart } from "@/components/rent-year-chart";
 import { CashflowYearChart } from "@/components/cashflow-year-chart";
 
-const FOREIGN_CURRENCIES = ["CNY", "USD", "GBP"];
 // The tender note shown next to a EUR amount when the tenant paid in another
 // currency, e.g. "(paid ¥5655)". Empty when the payment was made in EUR.
 /** How many rows the payments table draws. Everything is fetched — the

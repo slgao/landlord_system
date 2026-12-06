@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage } from "@/lib/api";
 import { todayISO } from "@/lib/utils";
+import { FOREIGN_CURRENCIES } from "@/lib/fmt";
 import { Contract, NKSettlement } from "@/lib/types";
 import { contractStatusSuffix } from "@/lib/contract-status";
 import { Button } from "@/components/ui/button";
@@ -296,15 +297,22 @@ export function SettlementPaymentDialog({
   const qc = useQueryClient();
   const [amount, setAmount] = useState("");
   const [date, setDate] = useState(todayISO());
+  // What the tenant actually tendered, when not EUR: kept as a note only.
+  const [foreign, setForeign] = useState(false);
+  const [origAmount, setOrigAmount] = useState("");
+  const [origCurrency, setOrigCurrency] = useState(FOREIGN_CURRENCIES[0]);
   const refund = (settlement?.amount ?? 0) < 0;
 
   useEffect(() => {
     if (!settlement) return;
     setAmount(Math.abs(settlement.open).toFixed(2));
     setDate(todayISO());
+    setForeign(false);
+    setOrigAmount("");
   }, [settlement]);
 
   const value = Math.abs(Number(amount.replace(",", ".")));
+  const origValue = Math.abs(Number(origAmount.replace(",", ".")));
 
   const save = useMutation({
     mutationFn: () => api.post("/api/payments/", {
@@ -313,6 +321,8 @@ export function SettlementPaymentDialog({
       payment_date: date,
       kind: "nk_settlement",
       settlement_id: settlement!.id,
+      orig_amount: foreign ? origValue : null,
+      orig_currency: foreign ? origCurrency : null,
     }),
     onSuccess: () => {
       invalidateSettlementViews(qc);
@@ -340,6 +350,30 @@ export function SettlementPaymentDialog({
               <Input id="nkp-amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
             </div>
             <div className="space-y-1.5">
+              <label className="flex items-center gap-2 text-sm cursor-pointer">
+                <input type="checkbox" checked={foreign} onChange={(e) => setForeign(e.target.checked)} className="accent-primary" />
+                {refund ? "Refunded in another currency" : "Tenant paid in another currency"}
+              </label>
+              {foreign && (
+                <div className="grid grid-cols-2 gap-3 pt-1">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="nkp-orig">{refund ? "Refunded amount" : "Paid amount"}</Label>
+                    <Input id="nkp-orig" inputMode="decimal" placeholder="e.g. 2000" value={origAmount} onChange={(e) => setOrigAmount(e.target.value)} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Currency</Label>
+                    <Select value={origCurrency} onValueChange={setOrigCurrency}>
+                      <SelectTrigger aria-label="Currency"><SelectValue /></SelectTrigger>
+                      <SelectContent>{FOREIGN_CURRENCIES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
+                    </Select>
+                  </div>
+                  <p className="col-span-2 text-xs text-muted-foreground -mt-1">
+                    The € amount above is what counts against the Abrechnung; the {origCurrency} amount is kept as a note.
+                  </p>
+                </div>
+              )}
+            </div>
+            <div className="space-y-1.5">
               <Label htmlFor="nkp-date">Date</Label>
               <Input id="nkp-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
               <p className="text-xs text-muted-foreground">
@@ -352,7 +386,7 @@ export function SettlementPaymentDialog({
         )}
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button onClick={() => save.mutate()} disabled={!value || !date || save.isPending}>
+          <Button onClick={() => save.mutate()} disabled={!value || !date || (foreign && !origValue) || save.isPending}>
             {save.isPending ? "Saving…" : "Record"}
           </Button>
         </DialogFooter>

@@ -42,6 +42,10 @@ export const CURRENCY_SYMBOLS: Record<string, string> = {
   EUR: "€", CNY: "¥", USD: "$", GBP: "£",
 };
 
+/** Currencies a tenant may tender instead of EUR. A payment keeps them as a
+ *  note only (orig_amount/orig_currency); EUR is what counts. */
+export const FOREIGN_CURRENCIES = ["CNY", "USD", "GBP"];
+
 /** `1.050,00 €`, `8.000,00 ¥` — an amount in the currency it was agreed in.
  *
  *  money() writes euros, which is right for everything the books are kept in

@@ -286,3 +286,18 @@ def test_more_paid_than_owed_is_not_partly_paid():
     assert logic.settlement_state(180, 250) == (-70.0, "overpaid")
     assert logic.settlement_state(-95, -120) == (25.0, "overpaid")
     assert logic.settlement_state(180, 100)[1] == "partial"
+
+
+def test_a_foreign_note_needs_its_amount():
+    with pytest.raises(ValidationError):
+        _pay(orig_currency="CNY")
+    with pytest.raises(ValidationError):
+        _pay(orig_currency="CNY", orig_amount=0)
+    assert _pay(orig_currency="CNY", orig_amount=780).orig_amount == 780
+
+
+def test_an_unknown_tender_currency_is_refused():
+    with pytest.raises(ValidationError):
+        _pay(orig_currency="YUAN", orig_amount=780)
+    # EUR is no note at all; the router drops it.
+    assert _pay(orig_currency="EUR").orig_currency == "EUR"

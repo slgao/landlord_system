@@ -75,6 +75,9 @@ class NKSettlementOut(BaseModel):
     kaution_amount: Optional[float] = None
     kaution_status: str = "none"
     kaution_deductions: list[dict] = []
+    # Foreign-currency notes of the linked payments, summed per currency
+    # (signed like amount). Never part of `paid`, which is EUR.
+    paid_foreign: list[dict] = []
     bills: list[dict] = []
     open: float = 0.0
     status: str                       # 'open' | 'partial' | 'settled'
@@ -154,7 +157,19 @@ _SETTLEMENT_COLS = f"""
                      FROM nk_settlement_bills l JOIN expenses e ON e.id = l.expense_id
                      WHERE l.settlement_id = s.id), '[]'),
            c.kaution_amount,
-           {_KAUTION_STATUS}
+           {_KAUTION_STATUS},
+           -- What linked payments were actually tendered in, when not EUR:
+           -- a note per currency, beside the EUR figure that counts.
+           COALESCE((SELECT json_agg(json_build_object('currency', f.cur,
+                                                       'amount', f.amt)
+                                     ORDER BY f.cur)
+                     FROM (SELECT pm.orig_currency AS cur,
+                                  SUM(SIGN(pm.amount) * ABS(pm.orig_amount)) AS amt
+                           FROM payments pm
+                           WHERE pm.settlement_id = s.id
+                             AND pm.orig_currency IS NOT NULL
+                             AND pm.orig_amount IS NOT NULL
+                           GROUP BY pm.orig_currency) f), '[]')
 """
 
 _SETTLEMENT_FROM = """
@@ -193,6 +208,8 @@ def _row(r) -> NKSettlementOut:
         kaution_available=round(float(r[13]), 2) if r[13] is not None else None,
         kaution_amount=round(float(r[16]), 2) if r[16] is not None else None,
         kaution_status=r[17],
+        paid_foreign=[{"currency": f["currency"], "amount": round(float(f["amount"]), 2)}
+                      for f in (r[18] or [])],
         kaution_deductions=r[14],
         bills=r[15],
         status=status, deadline=str(deadline) if deadline else None,

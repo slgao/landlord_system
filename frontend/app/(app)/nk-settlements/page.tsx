@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage } from "@/lib/api";
+import { amount } from "@/lib/fmt";
 import { Contract, NKOverview, NKSettlement, UnlinkedKaution } from "@/lib/types";
 import { PageHeader } from "@/components/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -288,6 +289,12 @@ export default function NKSettlementsPage() {
                   </TableCell>
                   <TableCell className="text-right font-mono whitespace-nowrap">
                     {eur(Math.abs(s.paid))}
+                    {s.paid_foreign.map((f) => (
+                      <span key={f.currency} className="block text-[11px] text-muted-foreground font-sans"
+                        title="What the tenant actually paid. A note only; the EUR figure above is what counts.">
+                        ({f.amount < 0 ? "refunded" : "paid"} {amount(Math.abs(f.amount), f.currency)})
+                      </span>
+                    ))}
                     {s.kaution_deductions.map((d) => (
                       <span key={d.id} className="flex items-center justify-end gap-1 text-[11px] text-muted-foreground font-sans">
                         <Link2 className="size-3" /> Kaution {eur(d.amount)}

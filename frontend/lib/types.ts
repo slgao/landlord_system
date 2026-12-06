@@ -308,6 +308,9 @@ export interface NKSettlement {
   // Why it can or cannot carry a Nachzahlung: 'held' is the only state that can.
   kaution_status: "held" | "returned" | "unpaid" | "none" | "other_currency";
   kaution_deductions: { id: number; date: string; amount: number }[];
+  // What linked payments were tendered in when not EUR, per currency. A note
+  // only — `paid` is the EUR figure that counts.
+  paid_foreign: { currency: string; amount: number }[];
   bills: BillBrief[];              // provider bills this Abrechnung covers
   open: number;
   // 'overpaid': more came in than was owed (or more went back than was due),

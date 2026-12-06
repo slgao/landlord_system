@@ -16,6 +16,7 @@ import {
 import { toast } from "sonner";
 import { ChevronDown, ChevronRight, FileDown, History, Check } from "lucide-react";
 import { amount, money, date as fmtD } from "@/lib/fmt";
+import { warnIfUnsigned } from "@/lib/pdf-signature";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
@@ -76,6 +77,7 @@ export default function PaymentRemindersPage() {
       });
       if (!res.ok) { toast.error(`Could not generate the Mahnung (HTTP ${res.status})`); return; }
       const blob = await res.blob();
+      warnIfUnsigned(res);
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url; a.download = `Mahnung_${r.tenant_name}.pdf`; a.click();

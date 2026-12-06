@@ -108,7 +108,9 @@ app.add_middleware(
     allow_headers=["*"],
     # The Nebenkostenabrechnung PDF reports its result here, so the page can
     # offer to record the settlement without re-deriving the total.
-    expose_headers=["X-NK-Total"],
+    expose_headers=["X-NK-Total",
+                    # Set when a PDF went out without a signature (none on file).
+                    "X-Signature"],
 )
 
 _log = logging.getLogger("uvicorn.error")

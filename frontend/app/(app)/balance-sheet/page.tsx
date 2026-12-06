@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { AverageKey, C, fmt, fmtAxis, ChartTooltip, ChartLegend } from "@/components/chart";
 import { num } from "@/lib/fmt";
+import { warnIfUnsigned } from "@/lib/pdf-signature";
 
 const currentYear = new Date().getFullYear();
 const YEARS = Array.from({ length: 5 }, (_, i) => currentYear - i);
@@ -87,6 +88,7 @@ export default function BalanceSheetPage() {
       // holding a JSON body, and no one was told anything went wrong.
       if (!res.ok) { toast.error(`Could not generate the PDF (HTTP ${res.status})`); return; }
       const blob = await res.blob();
+      warnIfUnsigned(res);
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url; a.download = `Bilanz_${year}.pdf`; a.click();

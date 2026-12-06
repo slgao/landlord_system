@@ -11,7 +11,8 @@
 #
 # ================================================================
 
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, HRFlowable
+from reportlab.platypus import (SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle,
+                                HRFlowable, KeepTogether)
 from reportlab.lib.pagesizes import A4
 from reportlab.lib import colors
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
@@ -20,6 +21,7 @@ from reportlab.lib.enums import TA_RIGHT, TA_LEFT, TA_CENTER
 from datetime import date, timedelta
 from io import BytesIO as _BytesIO
 from pathlib import Path
+from xml.sax.saxutils import escape
 from currencies import sym as _sym
 
 PDF_DIR = Path("pdf")
@@ -225,7 +227,8 @@ def _signed_eur(v: float) -> str:
     return f"− {abs(v):.2f} €" if v < 0 else f"{v:.2f} €"
 
 
-def _result_sentence(total: float, extra_subtotal: float = 0.0) -> str:
+def _result_sentence(total: float, extra_subtotal: float = 0.0,
+                     account_below: bool = False) -> str:
     """The closing paragraph of an Abrechnung that is not offset against a deposit.
 
     `extra_subtotal` is what „Zusätzliche Positionen“ came to. It only matters
@@ -236,8 +239,9 @@ def _result_sentence(total: float, extra_subtotal: float = 0.0) -> str:
     tenant's letter that the table above it contradicts.
     """
     if total > 0:
+        konto = "das unten genannte Konto" if account_below else "das Ihnen bekannte Konto"
         return (f"Wir bitten Sie, den Nachzahlungsbetrag von <b>{total:.2f} €</b> innerhalb von "
-                "<b>7 Tagen</b> nach Erhalt dieses Schreibens auf das Ihnen bekannte Konto zu "
+                f"<b>7 Tagen</b> nach Erhalt dieses Schreibens auf {konto} zu "
                 "überweisen. Bei Fragen zur Abrechnung stehen wir Ihnen gerne zur Verfügung.")
     if abs(total) < 0.005:
         # Reachable as soon as a credit cancels a charge exactly. Promising to
@@ -249,6 +253,40 @@ def _result_sentence(total: float, extra_subtotal: float = 0.0) -> str:
             "Es ergibt sich ein Guthaben von" if extra_subtotal >= 0
             else "Aus dieser Abrechnung ergibt sich ein Guthaben von")
     return f"{lead} <b>{abs(total):.2f} €</b>, das wir Ihnen in Kürze erstatten werden."
+
+
+def _format_iban(iban: str) -> str:
+    """`DE89370400440532013000` → `DE89 3704 0044 0532 0130 00`, as banks print it."""
+    raw = "".join(str(iban).split()).upper()
+    return " ".join(raw[i:i + 4] for i in range(0, len(raw), 4))
+
+
+def _payment_details(amount: float, bank_account: dict, reference: str, s) -> list:
+    """Where to send a Nachzahlung: what a tenant copies into a transfer, two
+    fields to a row so the letter's ending still fits on its page."""
+    lbl = ParagraphStyle("pay_lbl", parent=s["small"], leading=10)
+    val = ParagraphStyle("pay_val", parent=s["body"], fontName="Helvetica-Bold",
+                         fontSize=9.5, leading=12, spaceAfter=0, spaceBefore=0)
+
+    def cell(label, value):
+        return [Paragraph(label, lbl), Paragraph(escape(str(value or "—")), val)]
+
+    rows = [cell("Kontoinhaber", bank_account.get("holder")) + cell("Bank", bank_account.get("bank")),
+            cell("IBAN", _format_iban(bank_account["iban"])) + cell("Betrag", f"{amount:.2f} €"),
+            cell("Verwendungszweck", reference) + ["", ""]]
+    t = Table(rows, colWidths=[92, 190, 50, 136])
+    t.setStyle(TableStyle([
+        ("BACKGROUND",    (0, 0), (-1, -1), C_LGRAY),
+        ("LINEBEFORE",    (0, 0), (0, -1),  2.0, C_BLUE),
+        ("SPAN",          (1, 2), (3, 2)),
+        ("TOPPADDING",    (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ("TOPPADDING",    (0, 0), (-1, 0),  7),
+        ("BOTTOMPADDING", (0, -1), (-1, -1), 7),
+        ("LEFTPADDING",   (0, 0), (-1, -1), 10),
+        ("VALIGN",        (0, 0), (-1, -1), "MIDDLE"),
+    ]))
+    return [Spacer(1, 8), t]
 
 
 def _total_box(items):
@@ -429,8 +467,12 @@ def invoice_pdf(
     landlord_info=None,
     co_tenants=None,
     contract_period=None,
+    bank_account=None,
 ):
     """
+    bank_account: {"holder", "iban", "bank"} — named in the letter whenever the
+                  tenant has money to transfer; without an IBAN the letter keeps
+                  "auf das Ihnen bekannte Konto".
     strom / gas / water dict keys: bill_period, bill_days, period, days,
                                    cost, limit, nach, monthly_limit, num_tenants
     bk dict keys: bill_period, num_months, period, months, total_cost,
@@ -1012,6 +1054,9 @@ def invoice_pdf(
 
     # ── Kautionsverrechnung block (optional) ───────────────────────
     total = sum(v for _, v in total_items)
+    # What the tenant still has to transfer, and whether the letter can say where.
+    has_account = bool(bank_account and str(bank_account.get("iban") or "").strip())
+    to_transfer = 0.0
 
     if kaution_info and total > 0:
         k_amt      = kaution_info["kaution_amount"]
@@ -1071,8 +1116,10 @@ def invoice_pdf(
                 f"Der Nachzahlungsbetrag von <b>{total:.2f} €</b> übersteigt die hinterlegte Kaution. "
                 f"Die Kaution von {k_amt:.2f} € wird vollständig verrechnet. "
                 f"Den verbleibenden Betrag von <b>{still_owed:.2f} €</b> bitten wir Sie innerhalb von "
-                "<b>7 Tagen</b> auf das Ihnen bekannte Konto zu überweisen."
+                f"<b>7 Tagen</b> auf {'das unten genannte' if has_account else 'das Ihnen bekannte'} "
+                "Konto zu überweisen."
             )
+            to_transfer = still_owed
         else:
             closing = (
                 f"Der Nachzahlungsbetrag von <b>{total:.2f} €</b> wird mit Ihrer Kaution verrechnet. "
@@ -1081,7 +1128,8 @@ def invoice_pdf(
                 "Bei Fragen zur Abrechnung stehen wir Ihnen gerne zur Verfügung."
             )
     else:
-        closing = _result_sentence(total, extra_subtotal)
+        closing = _result_sentence(total, extra_subtotal, account_below=has_account)
+        to_transfer = total if total > 0.005 else 0.0
     # An estimated stretch changes what the letter is: a Nachzahlung on
     # estimated costs is provisional, and the tenant has to be told.
     if any(b.get("is_estimate")
@@ -1090,9 +1138,15 @@ def invoice_pdf(
         closing += ("<br/><br/>Für einen Teil des Abrechnungszeitraums liegt noch keine "
                     "Abrechnung des Versorgers vor. Dieser Teil ist geschätzt und wird "
                     "nach Erhalt der endgültigen Abrechnung berichtigt.")
-    story.append(Paragraph(closing, s["body"]))
-    story.append(Spacer(1, 30))
-    story.extend(_signature_block(landlord_name, signature_path, s))
+    # The request to pay and the account it points to ("unten genannt") stay on
+    # one page; so do the greeting and the signature.
+    ending = [Paragraph(closing, s["body"])]
+    if has_account and to_transfer > 0.005:
+        ending.extend(_payment_details(to_transfer, bank_account,
+                                       f"Nebenkostenabrechnung {tenant}", s))
+    story.append(KeepTogether(ending))
+    story.append(Spacer(1, 18 if len(ending) > 1 else 30))
+    story.append(KeepTogether(_signature_block(landlord_name, signature_path, s)))
 
     # ── Optional landlord info footer ──────────────────────────────
     if landlord_info:

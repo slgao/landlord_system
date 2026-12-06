@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path as PathParam
 from fastapi.responses import Response
 from pydantic import BaseModel
 from typing import Optional, Any
-from db import get_config, fetch, execute, execute_returning
+from db import get_config, get_configs, fetch, execute, execute_returning
 from auth import require_auth
 from api.errors import client_detail, db_error_response, log_and_reference
 from api.schemas.common import IsoDate
@@ -53,6 +53,12 @@ def _signature_header(owner: int) -> dict:
     the PDFs simply leave it off, which nobody notices until the letter has
     been sent."""
     return {} if _sig(owner) else {"X-Signature": "missing"}
+
+
+def _bank_account() -> dict:
+    """The account a Nachzahlung is paid to, from Settings: one round trip."""
+    c = get_configs(["landlord_name", "landlord_iban", "landlord_bank"])
+    return {"holder": c["landlord_name"], "iban": c["landlord_iban"], "bank": c["landlord_bank"]}
 
 
 def _landlord_name() -> str:
@@ -368,7 +374,7 @@ def nebenkostenabrechnung_pdf(body: NKRequest, owner: int = Depends(require_auth
         water=body.water, warmwater=body.warmwater, heizung=body.heizung,
         bk=body.bk, extra=body.extra, kaution_info=kaution_info,
         landlord_info=body.landlord_info, co_tenants=co_tenants,
-        contract_period=contract_period,
+        contract_period=contract_period, bank_account=_bank_account(),
     )
     return Response(content=pdf_bytes, media_type="application/pdf",
                     headers={"Content-Disposition": 'attachment; filename="Nebenkostenabrechnung.pdf"',
